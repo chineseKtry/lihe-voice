@@ -1,0 +1,64 @@
+version: "3.8"
+
+services:
+  # 公网直接访问版本
+  gpt-sovits-public:
+    image: xxxxrt666/gpt-sovits:latest-cu126-lite
+    container_name: gpt-sovits-public
+    network_mode: "host"  # 使用主机网络，直接绑定公网IP
+    volumes:
+      - .:/workspace/GPT-SoVITS
+      - ./models:/workspace/models
+      - ./logs:/workspace/GPT-SoVITS/logs
+    environment:
+      - is_half=true
+      - PYTHONPATH=/workspace/GPT-SoVITS
+      - CUDA_VISIBLE_DEVICES=0
+    command: >
+      bash -c "
+        echo '🚀 启动GPT-SoVITS公网API服务...' &&
+        echo '📡 监听地址: 0.0.0.0:9880' &&
+        echo '🌐 公网访问: http://$(curl -s ifconfig.me):9880' &&
+        python api_v2.py -a 0.0.0.0 -p 9880 -c GPT_SoVITS/configs/tts_infer.yaml
+      "
+    restart: unless-stopped
+    runtime: nvidia
+    shm_size: "8g"
+
+  # 带Nginx代理的版本（推荐生产环境）
+  gpt-sovits-api:
+    image: xxxxrt666/gpt-sovits:latest-cu126-lite
+    container_name: gpt-sovits-api
+    ports:
+      - "127.0.0.1:9880:9880"  # 只绑定本地，通过Nginx代理
+    volumes:
+      - .:/workspace/GPT-SoVITS
+      - ./models:/workspace/models
+      - ./logs:/workspace/GPT-SoVITS/logs
+    environment:
+      - is_half=true
+      - PYTHONPATH=/workspace/GPT-SoVITS
+    command: python api_v2.py -a 0.0.0.0 -p 9880 -c GPT_SoVITS/configs/tts_infer.yaml
+    restart: unless-stopped
+    runtime: nvidia
+    shm_size: "8g"
+    profiles: ["nginx"]  # 只在使用nginx profile时启动
+
+  # Nginx反向代理
+  nginx:
+    image: nginx:alpine
+    container_name: gpt-sovits-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx-public.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - gpt-sovits-api
+    restart: unless-stopped
+    profiles: ["nginx"]
+
+networks:
+  default:
+    driver: bridge
